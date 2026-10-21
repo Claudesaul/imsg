@@ -327,6 +327,7 @@ static NSDictionary* handleStatus(NSInteger requestId, NSDictionary *params) {
         @"sendAttachment": @(attachmentSend),
         @"sendMultipart": @(chatSend),
         @"sendMentions": @(chatSend),
+        @"sendMultipartFiles": @(attachmentSend),
         @"sendReaction": @(reactionSend),
         @"emojiTapbackMessage": @(
             [chatClass instancesRespondToSelector:@selector(sendMessage:)]
