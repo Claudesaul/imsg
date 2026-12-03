@@ -257,6 +257,12 @@ extension MessageStore {
   public func latestSentMessage(matchingText text: String, chatID: Int64?, since date: Date)
     throws -> Message?
   {
+    try latestSentMessage(matchingText: text, chatID: chatID, since: date, service: .auto)
+  }
+
+  package func latestSentMessage(
+    matchingText text: String, chatID: Int64?, since date: Date, service: MessageService
+  ) throws -> Message? {
     guard !text.isEmpty else { return nil }
 
     let query = try LatestSentMessageQuery(
@@ -274,7 +280,7 @@ extension MessageStore {
           columns: query.selection.columns,
           fallbackChatID: query.fallbackChatID
         )
-        guard decoded.text == text else { continue }
+        guard decoded.text == text, service.matchesReceiptService(decoded.service) else { continue }
         let poll = try enrichedPollEvent(
           decoded.poll,
           db: db,
@@ -375,18 +381,16 @@ extension MessageStore {
     let guid = try stringValue(row, columns.guid)
     let associatedGUID = try stringValue(row, columns.associatedGUID)
     let associatedType = try intValue(row, columns.associatedType)
+    let associatedEmoji = try stringValue(row, columns.associatedEmoji)
     let attachments = try intValue(row, columns.attachments) ?? 0
     let body = try dataValue(row, columns.body)
     let threadOriginatorGUID = try stringValue(row, columns.threadOriginatorGUID)
     let threadOriginatorPart = try stringValue(row, columns.threadOriginatorPart)
     let balloonBundleID = try stringValue(row, columns.balloonBundleID)
 
-    let editedAt = try int64Value(row, columns.dateEdited).flatMap {
-      $0 > 0 ? appleDate(from: $0) : nil
-    }
-    let unsentAt = try int64Value(row, columns.dateRetracted).flatMap {
-      $0 > 0 ? appleDate(from: $0) : nil
-    }
+    let stamp = try mutationStamp(row, columns: columns)
+    let editedAt = stamp.edited > 0 ? appleDate(from: stamp.edited) : nil
+    let unsentAt = stamp.retracted > 0 ? appleDate(from: stamp.retracted) : nil
     // An edited body is authoritative, even when empty or no longer decodable.
     var resolvedText = text
     if unsentAt != nil {
@@ -398,10 +402,8 @@ extension MessageStore {
       resolvedText = transcription
     }
 
-    var resolvedSender = sender
-    if resolvedSender.isEmpty && !destinationCallerID.isEmpty {
-      resolvedSender = destinationCallerID
-    }
+    let resolvedSender = Self.resolvedSender(
+      handle: sender, destinationCallerID: destinationCallerID, isFromMe: isFromMe)
 
     let poll: MessagePollEvent?
     if MessagePollDecoder.isPollCandidate(
@@ -444,6 +446,7 @@ extension MessageStore {
       guid: guid,
       associatedGUID: associatedGUID,
       associatedType: associatedType,
+      associatedEmoji: associatedEmoji,
       attachments: unsentAt == nil ? attachments : 0,
       threadOriginatorGUID: threadOriginatorGUID,
       threadOriginatorPart: threadOriginatorPart,

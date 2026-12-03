@@ -50,7 +50,7 @@ enum RPCDispatchRoute: Sendable, Equatable {
   case tapback, typing, read, messageEdit, messageUnsend, messageDelete
   case messageNotifyAnyways, messageSendStatus, chatsCreate, chatsDelete, chatsMarkUnread
   case groupRename, groupSetIcon, groupAddParticipant, groupRemoveParticipant, groupLeave
-  case contactsShouldShare, contactsShare, handlesCheck
+  case contactsShouldShare, contactsShare, contactsSetNamePhoto, handlesCheck
 }
 
 struct RPCMethodDescriptor: Sendable, Equatable {
@@ -137,7 +137,7 @@ let rpcMethodDescriptors: [RPCMethodDescriptor] = [
     macOSOnly: true),
   RPCMethodDescriptor(
     "chats.delete", route: .chatsDelete, lane: .mutation,
-    bridge: .anySelector("deleteChat", "removeChat"), macOSOnly: true),
+    bridge: .anySelector("deleteChatRecoverable", "deleteChat", "removeChat"), macOSOnly: true),
   RPCMethodDescriptor(
     "chats.markUnread", route: .chatsMarkUnread, lane: .mutation,
     bridge: .selector("markChatUnread"), macOSOnly: true),
@@ -204,6 +204,9 @@ let rpcMethodDescriptors: [RPCMethodDescriptor] = [
   RPCMethodDescriptor(
     "contacts.shareContactCard", route: .contactsShare, lane: .mutation,
     bridge: .selector("namePhotoShare"), macOSOnly: true),
+  RPCMethodDescriptor(
+    "contacts.setNamePhoto", route: .contactsSetNamePhoto, lane: .mutation,
+    bridge: .selector("namePhotoSet", requiresRegistry: false), macOSOnly: true),
   RPCMethodDescriptor(
     "handles.check", route: .handlesCheck, lane: .read,
     bridge: .selector("checkIMessageAvailability", requiresRegistry: false),

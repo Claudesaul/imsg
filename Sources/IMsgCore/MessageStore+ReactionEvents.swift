@@ -61,6 +61,7 @@ extension MessageStore {
     let bodyColumn = schema.hasAttributedBody ? "m.attributedBody" : "NULL"
     let destinationCallerColumn =
       schema.hasDestinationCallerID ? "m.destination_caller_id" : "NULL"
+    let emojiColumn = schema.hasAssociatedMessageEmojiColumn ? "m.associated_message_emoji" : "NULL"
     let chatColumn = chatID == nil ? MessageRowSelection.canonicalChatID : "NULL"
 
     var sql = """
@@ -71,6 +72,7 @@ extension MessageStore {
              m.date AS date, IFNULL(m.text, '') AS text,
              \(destinationCallerColumn) AS destination_caller_id,
              \(bodyColumn) AS body,
+             \(emojiColumn) AS associated_emoji,
              orig.ROWID AS orig_rowid
       FROM message m
       \(chatID == nil ? "" : MessageRowSelection.scopedChatJoin)
@@ -97,23 +99,23 @@ extension MessageStore {
         let resolvedChatID = try int64Value(row, "chat_id") ?? chatID ?? 0
         let typeValue = try intValue(row, "associated_message_type") ?? 0
         let associatedGUID = try stringValue(row, "associated_message_guid")
-        var sender = try stringValue(row, "sender")
         let isFromMe = try boolValue(row, "is_from_me")
         let date = try appleDate(from: int64Value(row, "date"))
         let text = try stringValue(row, "text")
         let destinationCallerID = try stringValue(row, "destination_caller_id")
         let body = try dataValue(row, "body")
         let origRowID = try int64Value(row, "orig_rowid")
-
-        if sender.isEmpty && !destinationCallerID.isEmpty {
-          sender = destinationCallerID
-        }
+        let sender = Self.resolvedSender(
+          handle: try stringValue(row, "sender"),
+          destinationCallerID: destinationCallerID,
+          isFromMe: isFromMe)
 
         let resolvedText = text.isEmpty ? TypedStreamParser.parseAttributedBody(body) : text
         let decoded = decodeReaction(
           associatedType: typeValue,
           associatedGUID: associatedGUID,
-          text: resolvedText
+          text: resolvedText,
+          associatedEmoji: try stringValue(row, "associated_emoji")
         )
         guard let reactionType = decoded.reactionType, let isAdd = decoded.isReactionAdd else {
           continue

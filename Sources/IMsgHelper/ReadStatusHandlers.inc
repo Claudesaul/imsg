@@ -313,6 +313,8 @@ static NSDictionary* handleStatus(NSInteger requestId, NSDictionary *params) {
         && [chatClass instancesRespondToSelector:@selector(sendMessage:)];
     BOOL stickerSend = stickerSetIsSticker && stickerSetUserInfo
         && stickerSetAttribution && attachmentSend;
+    BOOL stickerAttach = stickerSend && stickerTargetMembership && stickerTargetLookup
+        && stickerAssociatedMessage;
     NSDictionary *selectors = @{
         @"editMessageItemTranslation": @(gHasEditMessageItemTranslation),
         @"editMessageItem": @(gHasEditMessageItem),
@@ -324,6 +326,8 @@ static NSDictionary* handleStatus(NSInteger requestId, NSDictionary *params) {
         @"clientMessageGuidReservation": @(clientMessageGuid),
         @"sendAttachment": @(attachmentSend),
         @"sendMultipart": @(chatSend),
+        @"sendMentions": @(chatSend),
+        @"sendMultipartFiles": @(attachmentSend),
         @"sendReaction": @(reactionSend),
         @"emojiTapbackMessage": @(
             [chatClass instancesRespondToSelector:@selector(sendMessage:)]
@@ -354,6 +358,7 @@ static NSDictionary* handleStatus(NSInteger requestId, NSDictionary *params) {
         @"nicknameLookup": nicknameSelectors[@"nickname_lookup"],
         @"namePhotoShouldOffer": nicknameSelectors[@"should_offer"],
         @"namePhotoShare": nicknameSelectors[@"share"],
+        @"namePhotoSet": nicknameSelectors[@"set"],
         @"stickerSetIsSticker": @(stickerSetIsSticker),
         @"stickerSetUserInfo": @(stickerSetUserInfo),
         @"stickerSetAttribution": @(stickerSetAttribution),
@@ -364,14 +369,20 @@ static NSDictionary* handleStatus(NSInteger requestId, NSDictionary *params) {
         @"stickerAttachmentMessage": @(stickerAttachmentMessage),
         @"stickerAssociatedMessage": @(stickerAssociatedMessage),
         @"stickerSend": @(stickerSend),
-        @"stickerAttach": @(
-            stickerSend && stickerTargetMembership && stickerTargetLookup
-                && stickerAssociatedMessage),
+        @"stickerAttach": @(stickerAttach),
+        // An attached sticker's placement rides in the sticker user info the
+        // attach path already writes, so it needs no selector of its own.
+        @"stickerPlacement": @(stickerAttach),
         @"urlPreviewMessage": @(urlPreviewMessageInitializerAvailable()),
         @"sendRichLinkAction": @YES,
+        @"sendLater": @([NSClassFromString(@"IMMessage") respondsToSelector:
+            @selector(instantMessageWithText:messageSubject:flags:threadIdentifier:associatedMessageGUID:scheduledDate:)]),
         @"pollUpdateMessage": @(
             [chatClass instancesRespondToSelector:@selector(sendMessage:)]
                 && pollVoteMessageInitializerAvailable() && activeSenderHandle),
+        @"deleteChatRecoverable": @(hasRegistry &&
+            [registryClass instancesRespondToSelector:NSSelectorFromString(
+                @"moveMessagesInChatsToRecentlyDeleted:deleteDate:synchronously:completionHandler:")]),
         @"deleteChat": @(hasRegistry &&
             [registryClass instancesRespondToSelector:NSSelectorFromString(@"deleteChat:")]),
         @"removeChat": @(hasRegistry &&

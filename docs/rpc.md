@@ -131,6 +131,11 @@ mutations:
   server poisons only the mutation lane: queued and future mutations receive
   `-32004`, while reads, watch subscriptions, and unsubscribe remain healthy.
 
+For `send.attachment` and `send.sticker`, helper refusals before dispatch return
+`-32603` with `disposition: "not_started"` and `retry_safe: true`. This includes
+missing files, unavailable send capabilities, and unresolved sticker targets.
+Failures after dispatch remain delivery-unknown and must not be retried automatically.
+
 The poison is intentionally process-local. Restart the `imsg rpc` child to
 clear it after independently resolving the uncertain operation. Notifications
 remain silent when rejected, as required by JSON-RPC.
@@ -591,17 +596,22 @@ retries after an uncertain bridge result.
 
 Params are the text-send subset of `send`, plus:
 
-- `attempt_id` (UUID string, required) — becomes the outgoing `IMMessage` GUID.
+- `attempt_id` (UUID string, required) — becomes the outgoing `IMMessage` GUID. Input is case-insensitive; the helper and response use Apple's canonical uppercase UUID form.
 
 Attachments are rejected. The method is advertised by `imsg status --json`
-only when the running injected helper reports caller-owned GUID preservation
+only when the running injected helper reports caller-owned GUID initialization
 and reservation support; the RPC method is usable only while the Messages
 database is also readable. IDs already present in message history or reserved
 by another tracked send are rejected
-before dispatch. On success, `attempt_id`, `guid`, and `message_id` all identify
-the exact same message. If the RPC response is lost, query `message.send_status`
-with that UUID instead of matching message history by recipient, text, or
-timestamp. The UUID is a correlation marker, not authorization to read or mutate
+before dispatch. After the helper acknowledges the request, the RPC waits up to
+eight seconds for a new outgoing row with that exact UUID to join the target
+chat. On success, `attempt_id`, `guid`, and `message_id` identify that locally
+persisted message; success does not imply remote delivery. If Messages rewrites
+the GUID or the receipt cannot be verified, the RPC returns `may_have_completed`
+with `retry_safe: false` instead of claiming success. It never guesses a
+replacement identity from similar text or timestamps. If the RPC response is
+lost, query `message.send_status` with the original UUID; a missing receipt is
+not permission to resend. The UUID is a correlation marker, not authorization to read or mutate
 a message.
 
 Direct `to` sends and explicit `chat_identifier` / `chat_guid` targets remain
@@ -661,21 +671,42 @@ database even with an explicit GUID. Strictly verified `send.rich` file/path
 mode and `send.multipart` also require it. Rich-link mode requires a stored
 existing iMessage chat; ordinary `send.rich` text does not.
 
-- `send.rich` sends text with optional `effect`, `subject`, `reply_to`, `part_index`, `dd_scan`, and `text_formatting`. It also accepts `file` or `path` and securely stages the file before sending it through the attachment bridge while preserving those same caption/effect/subject/reply/part/formatting semantics. Attachment capability is checked before staging or publishing the send. Alternatively, pass only one chat target plus an HTTP(S) `url` to send an Apple URL-preview balloon. URL mode is iMessage-only and rejects text, file, and other send modifiers; metadata or image lookup failure falls back to a metadata-only card, never a plain-message send.
+- `send.rich` sends text with optional `effect`, `subject`, `reply_to`, `part_index`, `dd_scan`, `text_formatting`, and [`mentions`](#mentions). It also accepts `file` or `path` and securely stages the file before sending it through the attachment bridge while preserving those same caption/effect/subject/reply/part/formatting semantics; `mentions` is not accepted with a file. Attachment capability is checked before staging or publishing the send. Alternatively, pass only one chat target plus an HTTP(S) `url` to send an Apple URL-preview balloon. URL mode is iMessage-only and rejects text, file, and other send modifiers; metadata or image lookup failure falls back to a metadata-only card, never a plain-message send.
 - `send.attachment` sends `file` or `path`, with optional `audio` / `is_audio` / `as_voice`. Pass `reply_to` (or `replyTo`, `reply_to_guid`, or `message_guid`) to reply to an existing message. An optional non-negative integer `part_index` / `partIndex` selects that message's part and is invalid without a reply target.
   When audio is true, imsg prepares a CAF/Opus voice message with macOS's built-in `afconvert` before dispatch. Invalid audio fails without sending; the original file is unchanged. See [native voice messages](attachments.md#native-voice-messages).
-- `send.multipart` sends 1–20 text parts. `parts` is a required array of objects containing a non-empty `text` string and optional `text_formatting` array. Top-level `effect` / `effect_id` and `subject` match `imsg send-multipart`. File, attachment, and mention parts are rejected before bridge dispatch.
+- `send.multipart` sends 1–20 text or file parts in one message. Each object in `parts` contains exactly one non-empty `text` or `file` string. Text parts may include `text_formatting` and [`mentions`](#mentions) arrays; file paths are staged using the same secure attachment pipeline as `send.attachment`. For example, `[{"file":"/absolute/one.jpg"},{"file":"/absolute/two.jpg"}]` sends a grouped photo collection. File parts require a bridge advertising `selectors.sendMultipartFiles`; run `imsg launch` after upgrading the helper. Top-level `effect` / `effect_id` and `subject` match `imsg send-multipart`. Attachment and `mention` parts are rejected before bridge dispatch.
 - `tapback` sends or removes a standard reaction, or a custom emoji reaction when the value is a single emoji with no standard kind (requires `selectors.emojiTapbackMessage`). Params: `message_id` or `message_guid`, plus `reaction` / `kind` / `emoji`, optional `remove` and non-negative `part_index`. A `p:N/GUID` target selects its embedded part; the reference and native range always refer to that same part.
 
 Classic emoji ❤️, 👍, 👎, 😂, ‼️, and ❓ (including presentation-selector variants) send the matching classic tapback for older-device compatibility. Other emoji, including 🤣 and skin-tone variants such as 👍🏽, send as custom emoji tapbacks. Named classic kinds and their text aliases remain supported.
 - `message.edit` edits `message_id` / `message_guid` with `text`. Edits and unsends require a sent message; in a self-chat, use the GUID of the `is_from_me: true` copy, not the received echo. Targets whose sender ownership cannot be verified are rejected before dispatch.
-- `message.unsend`, `message.delete`, and `message.notifyAnyways` target `message_id` / `message_guid`.
+- `message.unsend`, `message.delete`, and `message.notifyAnyways` target `message_id` / `message_guid`. `message.delete` moves the message to Recently Deleted. Tapbacks, unsent messages, and messages it can't load into the transcript are rejected before dispatch.
 - `contacts.shouldShareContact` reads Apple Messages' advisory Name & Photo offer eligibility. The result includes `can_inspect_offer`, `can_share`, and tri-state `should_offer`.
 - `contacts.shareContactCard` explicitly requests Apple Messages Name & Photo sharing. Despite the compatibility name, this does not send a vCard. Success reports `requested: true`, not delivery.
+- `contacts.setNamePhoto` explicitly replaces the account-wide Name & Photo. Params: required `first_name`, optional `last_name`, `file` (photo), and `sharing` (boolean). Requires `selectors.namePhotoSet` before staging; no chat target. Omitting the last name or photo removes that field, while omitting `sharing` preserves its setting. Never call it implicitly during startup, status, discovery, or profile repair. Returns `requested`, `stored`, `has_photo`, and, when stored, the name fields. `stored` confirms a matching name echo, not photo upload or recipient visibility; `has_photo` describes the request. This does not push the profile into a chat; use `contacts.shareContactCard` for that.
 
 The two `contacts.*` compatibility methods accept `chat_id`, `chat_identifier`,
 or `chat_guid`. Sharing discloses the local Messages profile to every chat
 participant and must only be invoked after explicit user confirmation.
+
+#### Mentions
+
+`send.rich` `mentions` and a `send.multipart` part's `mentions` mark ranges of
+that text as mentions of chat participants. The bridge sets the attribute
+Messages sets when you mention someone in the app, so the recipient's Messages
+treats the range as a mention of that person and can notify them:
+
+```json
+{"jsonrpc":"2.0","id":"4","method":"send.rich","params":{"chat_guid":"iMessage;+;chat0000","text":"dinner, Ann?","mentions":[{"start":8,"length":3,"handle":"+15555550123"}]}}
+```
+
+Each mention is `{start, length, handle}`. `start` and `length` count UTF-16
+code units of the text, as `text_formatting` does. `handle` is the person's
+phone number or email address as the chat lists it. Ranges must lie inside the
+text and must not overlap. An empty array sends no mentions.
+
+Mentions require `selectors.sendMentions` from the running bridge. A helper
+without it is refused before dispatch, rather than sending the text with no
+one notified.
 
 Result:
 
@@ -812,6 +843,29 @@ Use exactly one of `chat_id`, `chat_identifier`, or `chat_guid`. `attach_to`
 accepts a bare message GUID or `p:N/GUID`; `part_index` must agree with an
 embedded part and is invalid without `attach_to`. Unknown parameters and
 non-object params fail with invalid params rather than falling back.
+
+An attached sticker can be placed on its bubble. All four values are optional
+numbers and require `attach_to`; a value left out keeps the default, a centered
+sticker at its natural size with no rotation:
+
+| Param | Range | Meaning |
+| --- | --- | --- |
+| `x` | -3 to 3 | Sticker center across the bubble: `0` is the left edge, `1` the right edge. Default `0.5`. |
+| `y` | -3 to 3 | Sticker center down the bubble: `0` is the top edge, `1` the bottom edge. Default `0.5`. |
+| `scale` | 0.1 to 4 | Size multiplier. Default `1`. |
+| `rotation` | -180 to 180 | Clockwise rotation in degrees. Default `0`. |
+
+Values outside `0` to `1` hang the sticker past the bubble's edge, as stickers
+placed by hand in Messages do.
+
+```json
+{"jsonrpc":"2.0","id":"placed","method":"send.sticker","params":{"chat_id":42,"file":"~/Desktop/sticker.png","attach_to":"MESSAGE_GUID","x":0.9,"y":0.1,"scale":0.5,"rotation":15}}
+```
+
+Placement requires the running helper's `selectors.stickerPlacement`. RPC
+checks it before staging the file and refuses an older helper with "running
+bridge does not support sticker placement; restart Messages with the current
+imsg bridge", because that helper would center the sticker instead.
 
 ## Objects
 

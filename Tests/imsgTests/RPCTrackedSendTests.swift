@@ -15,8 +15,9 @@ private func trackedRequest(id: String, attemptID: String = trackedAttemptID) ->
 }
 
 @Test
-func rpcTrackedSendForwardsCallerOwnedGuidAndReturnsExactIdentity() async throws {
+func rpcTrackedSendForwardsCallerOwnedGuidAndReturnsCanonicalUppercaseIdentity() async throws {
   let store = try CommandTestDatabase.makeStoreForRPCDirectChat()
+  _ = try store.withConnection { try $0.run("ALTER TABLE message ADD COLUMN guid TEXT") }
   let output = TestRPCOutput()
   var appleScriptCalled = false
   var capturedActions: [BridgeAction] = []
@@ -36,8 +37,14 @@ func rpcTrackedSendForwardsCallerOwnedGuidAndReturnsExactIdentity() async throws
         return ["selectors": ["clientMessageGuidReservation": true]]
       }
       capturedParams = params
+      try store.withConnection { db in
+        try db.run(
+          "INSERT INTO message(ROWID, handle_id, text, guid, date, is_from_me, service) VALUES (99, 1, 'once', ?, 1, 1, 'iMessage')",
+          trackedAttemptID.uppercased())
+        try db.run("INSERT INTO chat_message_join(chat_id, message_id) VALUES (1, 99)")
+      }
       return [
-        "messageGuid": trackedAttemptID,
+        "messageGuid": trackedAttemptID.uppercased(),
         "chatGuid": "iMessage;-;+123",
         "service": "iMessage",
       ]
@@ -46,16 +53,16 @@ func rpcTrackedSendForwardsCallerOwnedGuidAndReturnsExactIdentity() async throws
   )
 
   await server.handleLineForTesting(
-    trackedRequest(id: "tracked", attemptID: trackedAttemptID.uppercased()))
+    trackedRequest(id: "tracked", attemptID: trackedAttemptID))
 
   #expect(appleScriptCalled == false)
   #expect(capturedActions == [.status, .sendMessage])
-  #expect(capturedParams["clientMessageGuid"] as? String == trackedAttemptID)
+  #expect(capturedParams["clientMessageGuid"] as? String == trackedAttemptID.uppercased())
   #expect(capturedParams["message"] as? String == "once")
   let result = output.responses.first?["result"] as? [String: Any]
-  #expect(result?["attempt_id"] as? String == trackedAttemptID)
-  #expect(result?["guid"] as? String == trackedAttemptID)
-  #expect(result?["message_id"] as? String == trackedAttemptID)
+  #expect(result?["attempt_id"] as? String == trackedAttemptID.uppercased())
+  #expect(result?["guid"] as? String == trackedAttemptID.uppercased())
+  #expect(result?["message_id"] as? String == trackedAttemptID.uppercased())
 }
 
 @Test

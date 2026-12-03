@@ -9,8 +9,11 @@ static NSDictionary *handleSendMessage(NSInteger requestId, NSDictionary *params
     id ddScanValue = params[@"ddScan"];
     id attributedBodyValue = params[@"attributedBody"];
     id textFormattingValue = params[@"textFormatting"];
+    id mentionsValue = params[@"mentions"];
     id clientMessageGuidValue = params[@"clientMessageGuid"];
-    if (![chatGuidValue isKindOfClass:[NSString class]] ||
+    id scheduledAtValue = params[@"scheduledAt"];
+    if ((scheduledAtValue && ![scheduledAtValue isKindOfClass:[NSNumber class]]) ||
+        ![chatGuidValue isKindOfClass:[NSString class]] ||
         (messageValue && ![messageValue isKindOfClass:[NSString class]]) ||
         (effectIdValue && ![effectIdValue isKindOfClass:[NSString class]]) ||
         (subjectValue && ![subjectValue isKindOfClass:[NSString class]]) ||
@@ -21,6 +24,7 @@ static NSDictionary *handleSendMessage(NSInteger requestId, NSDictionary *params
         (ddScanValue && ![ddScanValue isKindOfClass:[NSNumber class]]) ||
         (attributedBodyValue && ![attributedBodyValue isKindOfClass:[NSString class]]) ||
         (textFormattingValue && ![textFormattingValue isKindOfClass:[NSArray class]]) ||
+        (mentionsValue && ![mentionsValue isKindOfClass:[NSArray class]]) ||
         (clientMessageGuidValue &&
          ![clientMessageGuidValue isKindOfClass:[NSString class]])) {
         return errorResponse(requestId, @"Invalid send-message parameter types");
@@ -38,6 +42,7 @@ static NSDictionary *handleSendMessage(NSInteger requestId, NSDictionary *params
     BOOL ddScan = [ddScanNum boolValue];
     NSString *attributedBodyB64 = attributedBodyValue;
     NSArray *textFormatting = textFormattingValue;
+    NSArray *mentions = mentionsValue;
     NSString *clientMessageGuid = nil;
     if (clientMessageGuidValue) {
         NSUUID *clientUUID = [[NSUUID alloc] initWithUUIDString:clientMessageGuidValue];
@@ -47,18 +52,38 @@ static NSDictionary *handleSendMessage(NSInteger requestId, NSDictionary *params
         if (!clientMessageGuidInitializerAvailable()) {
             return errorResponse(requestId, @"Caller-owned message GUIDs are unavailable");
         }
-        clientMessageGuid = clientUUID.UUIDString.lowercaseString;
+        clientMessageGuid = clientUUID.UUIDString;
     }
 
     if (!chatGuid.length) return errorResponse(requestId, @"Missing chatGuid");
     if (!message) message = @"";
     if (clientMessageGuid.length && richLinkPreview) {
-        return errorResponse(requestId, @"Caller-owned message GUIDs support text messages only");
+        return errorResponseWithDisposition(requestId,
+            @"Caller-owned message GUIDs support text messages only", @"not_started");
     }
     if (richLinkPreview &&
         (effectId.length || subject.length || selectedMessageGuid.length || partIndex != 0 ||
-         attributedBodyB64.length || textFormatting.count || !ddScan)) {
-        return errorResponse(requestId, @"Rich links do not support send modifiers");
+         attributedBodyB64.length || textFormatting.count || mentions.count || !ddScan)) {
+        return errorResponseWithDisposition(requestId,
+            @"Rich links do not support send modifiers", @"not_started");
+    }
+
+    NSDate *scheduledDate = nil;
+    if (scheduledAtValue) {
+        if (richLinkPreview || effectId.length || selectedMessageGuid.length ||
+            clientMessageGuid.length) {
+            return errorResponseWithDisposition(requestId,
+                @"Scheduled sends support text and subject only", @"not_started");
+        }
+        if (!message.length && !attributedBodyB64.length) {
+            return errorResponseWithDisposition(requestId,
+                @"Scheduled send needs text", @"not_started");
+        }
+        scheduledDate = [NSDate dateWithTimeIntervalSince1970:[scheduledAtValue doubleValue]];
+        if ([scheduledDate timeIntervalSinceNow] < 60) {
+            return errorResponseWithDisposition(requestId,
+                @"Scheduled time must be at least a minute ahead", @"not_started");
+        }
     }
 
     IMChat *chat = resolveChatByGuid(chatGuid);
@@ -72,7 +97,8 @@ static NSDictionary *handleSendMessage(NSInteger requestId, NSDictionary *params
         NSString *serviceName = serviceNameForChat(chat, chatGuid).lowercaseString;
         if (!([serviceName isEqualToString:@"imessage"] ||
               [serviceName isEqualToString:@"imessagelite"])) {
-            return errorResponse(requestId, @"Rich links require an iMessage chat");
+            return errorResponseWithDisposition(requestId,
+                @"Rich links require an iMessage chat", @"not_started");
         }
     }
 
@@ -82,6 +108,13 @@ static NSDictionary *handleSendMessage(NSInteger requestId, NSDictionary *params
             body = buildFormattedAttributed(message, textFormatting, partIndex);
         } else {
             body = buildPlainAttributed(message, partIndex);
+        }
+    }
+    if (mentions.count) {
+        NSString *mentionError = nil;
+        body = mentionedAttributed(body, mentions, &mentionError);
+        if (!body) {
+            return errorResponseWithDisposition(requestId, mentionError, @"not_started");
         }
     }
     NSAttributedString *subjectAttr = subject.length
@@ -116,6 +149,36 @@ static NSDictionary *handleSendMessage(NSInteger requestId, NSDictionary *params
     @try {
         id imMessage = nil;
         BOOL richLinkImageUsed = NO;
+        if (scheduledDate) {
+            // Messages' Send Later: this constructor marks the message
+            // scheduleType=2 / scheduleState=1 with `time` = the fire date;
+            // imagent hands it to Apple's servers, which deliver it then.
+            Class messageClass = NSClassFromString(@"IMMessage");
+            SEL schedSel = @selector(instantMessageWithText:messageSubject:flags:threadIdentifier:associatedMessageGUID:scheduledDate:);
+            if (![messageClass respondsToSelector:schedSel]) {
+                return errorResponseWithDisposition(requestId,
+                    @"Send Later is unavailable on this macOS", @"not_started");
+            }
+            id (*makeScheduled)(id, SEL, id, id, unsigned long long, id, id, id) =
+                (void *)objc_msgSend;
+            imMessage = makeScheduled(messageClass, schedSel, body, subjectAttr,
+                                      flagsForMessagePayload(subjectAttr, @[], NO),
+                                      nil, nil, scheduledDate);
+            if (!imMessage) {
+                return errorResponseWithDisposition(requestId,
+                    @"Could not build scheduled message", @"not_started");
+            }
+            [chat sendMessage:imMessage];
+            NSMutableDictionary *response = [@{
+                @"chatGuid": chatGuid,
+                @"messageGuid": outgoingMessageGuid(imMessage) ?: @"",
+                @"scheduledAt": @([scheduledDate timeIntervalSince1970]),
+                @"queued": @YES
+            } mutableCopy];
+            NSString *serviceName = serviceNameForChat(chat, chatGuid);
+            if (serviceName.length) response[@"service"] = serviceName;
+            return successResponse(requestId, response);
+        }
         if (richLinkPreview) {
             NSString *urlError = nil;
             NSURL *originalURL = validatedRichLinkURL(richLinkPreview[@"originalURL"], &urlError);

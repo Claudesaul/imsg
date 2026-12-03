@@ -13,10 +13,12 @@ You almost certainly do not need any of this for normal use.
 
 - `imsg read --to <handle> [--chat-id <id>]` — mark a chat as read.
 - `imsg typing --to <handle> [--duration 5s] [--stop true]` — show or stop the typing indicator.
-- `imsg launch [--dylib <path>] [--kill-only] [--force]` — launch Messages.app with the helper dylib injected.
+- `imsg launch [--dylib <path>] [--kill-only] [--force]` — launch Messages.app with the helper dylib injected; opt in to periodic checks with `--install-agent`.
 - `imsg status` — read-only IMCore bridge status.
 - `imsg name-photo status|share --chat <guid>` — inspect the native offer
   eligibility or explicitly share your Messages Name & Photo with a chat.
+- `imsg name-photo set --first-name <name> [--photo <path>] [--sharing on|off]` —
+  replace your Messages Name & Photo.
 - `imsg send-rich --chat <guid> --reply-to <message-guid> --file <path>` —
   sends a threaded reply with an attachment through the bridge.
 - `imsg send-rich --chat <guid> --url <url>` — sends an Apple URL
@@ -26,8 +28,9 @@ You almost certainly do not need any of this for normal use.
   prefers the bridge for private attachment sends, with AppleScript fallback
   for normal files when no reply target is requested.
 - `imsg send-sticker --chat <guid> --file <path> [--attach-to <message-guid>]
-  [--target-part <index>]` — sends a validated sticker-attributed image transfer
-  through the bridge.
+  [--target-part <index>] [--x <n>] [--y <n>] [--scale <n>] [--rotation <deg>]`
+  — sends a validated sticker-attributed image transfer through the bridge, on
+  its own or placed on a message bubble.
 - `imsg poll send|vote|unvote ...` — create native Polls balloons and cast or
   remove selections.
 
@@ -115,6 +118,53 @@ bypass the SIP or permission checks.
 
 To revert: re-enable SIP from Recovery mode (`csrutil enable`), then reboot.
 
+## Keep the bridge injected across reboots
+
+macOS can reopen Messages.app after a reboot without the helper injected. On a
+dedicated bridge Mac, opt in to a per-user LaunchAgent to restore the bridge at
+login and check it every five minutes:
+
+```bash
+imsg launch --install-agent
+imsg launch --install-agent --agent-interval 600  # check every ten minutes
+imsg launch --uninstall-agent
+```
+
+Installation requires **SIP disabled** and a discoverable helper dylib, just like
+`imsg launch`; it refuses to install if either check fails. The interval defaults
+to 300 seconds and must be an integer of at least 60 seconds. Reinstall to change
+it. `--agent-interval` requires `--install-agent`; both agent flags are mutually
+exclusive with each other, `--kill-only`, and `--force`.
+
+The agent is saved at
+`~/Library/LaunchAgents/org.openclaw.imsg.bridge.plist` and loaded immediately.
+If `IMSG_LAUNCH_READY_TIMEOUT` is set when you install it, the agent keeps that
+value for its own launches, which helps slow hosts such as virtual machines.
+
+```bash
+IMSG_LAUNCH_READY_TIMEOUT=60 imsg launch --install-agent
+```
+
+It runs the absolute path of the invoked executable with `launch`, preserving
+symlinks such as `current` so upgrades continue working. Default helper discovery
+runs afresh each time; source builds that discover a helper relative to the
+current directory retain that working directory for the agent. If you explicitly
+pass `--dylib` during installation, that path is made absolute and saved instead.
+`--json` reports the loaded/unloaded
+state, label, plist path, executable path, and interval in one JSON object.
+
+A healthy helper of the current version is reused under the launch lock, so
+these checks do not restart Messages. A missing, unresponsive, or stale helper
+causes Messages to be relaunched with injection. Successful background checks
+are silent; interactive `imsg launch` keeps its progress output. Diagnostics go
+to `~/Library/Logs/imsg/bridge-agent.log`. Background launches clear this log in
+place once it exceeds 1 MiB, keeping repeated failures from growing it forever.
+Uninstallation is idempotent and leaves Messages and the log alone.
+
+**LaunchAgents start only after the user logs in.** Headless Macs need automatic
+login configured for the Messages user; installing this agent does not enable
+automatic login or bypass any macOS permissions.
+
 ## Read receipts
 
 ```bash
@@ -171,6 +221,28 @@ bridge returns `requested: true` only after invoking the version-gated private A
 does not claim receiver delivery. Agents must not invoke it without an explicit
 user request and a confirmed destination.
 
+```bash
+imsg name-photo set --first-name Ada --last-name Lovelace --photo ~/Pictures/ada.jpg --sharing on
+```
+
+`set` replaces the account-wide personal Name & Photo that `share` and Messages' own sharing
+send. It requires an explicit user request; never invoke it automatically to repair a missing
+profile or during startup, status, or discovery. It does not accept a chat target. Omitting
+the last name or photo removes that field; omitting `--sharing` preserves the sharing setting.
+imsg checks `selectors.namePhotoSet` before staging or mutation, then copies the photo under
+`~/Library/Messages/Attachments/imsg`.
+Messages' sandboxed transfer agent uploads it from there and moves it into the
+nickname cache, and it cannot read a file inside the Messages container. The
+bridge asks imagent to store the record and waits up to ten seconds for imagent
+to echo it back. `stored: true` means a new record with the requested first and last names
+was observed; it does not verify photo upload or recipient visibility. `has_photo` describes
+the requested record.
+`stored: false` means the echo did not arrive in time, and `name-photo status`
+reports `has_personal_nickname` once it does. `--sharing on|off` turns Name &
+Photo Sharing on or off through `IMMeCardSharingStateController`, which writes
+`MeCardSharingEnabled` in `com.apple.messages.nicknames`. To push the new record
+into a chat now, run `share`.
+
 ## Launching Messages with a custom dylib
 
 ```bash
@@ -207,6 +279,11 @@ It reads every frame without following symlinks and
 stages a private snapshot under Messages' attachments directory. Content
 bytes—not the filename—define sticker identity. `--attach-to`
 optionally associates the sticker with an exact bubble part; `--target-part`
-defaults to `0` and is invalid without a target. Check `imsg status --json`:
-standalone sends require `selectors.stickerSend`, while attached stickers also
-require `selectors.stickerAttach`.
+defaults to `0` and is invalid without a target. `--x` and `--y` place the
+sticker's center as a fraction of the bubble's width and height from its
+top-left corner (default `0.5`, from `-3` to `3`), `--scale` multiplies its size
+(default `1`, from `0.1` to `4`), and `--rotation` turns it clockwise in degrees
+(default `0`, from `-180` to `180`); all four require a target. Check
+`imsg status --json`: standalone sends require `selectors.stickerSend`, attached
+stickers also require `selectors.stickerAttach`, and placed stickers require
+`selectors.stickerPlacement`.

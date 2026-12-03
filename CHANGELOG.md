@@ -2,6 +2,75 @@
 
 ## Unreleased
 
+- Use the shared Crabbox skill for maintainer proof instead of a vendored workflow copy; document installation and preserve repository approval rules.
+
+## 0.21.1 - 2026-11-15
+
+**Highlights:** Restore tracked SMS and RCS delivery, verify recovered attachment receipts, and read custom emoji reactions accurately.
+
+- Require an exact persisted outgoing GUID before `send.tracked` reports success; rewritten or missing identities now remain retry-unsafe uncertainty (#385, thanks @thurstonsand).
+
+- Keep `send.tracked` message GUIDs in Apple's uppercase form, so tracked sends to SMS and RCS chats are delivered instead of staying unsent with error 4 (#390, thanks @thurstonsand).
+
+- Recover stale direct-chat attachment targets and verify receipts in the recovered account-bound conversation without accepting conflicting matches (#388, #394, thanks @lockhartheavyindustries and @sukhdeepjohar).
+
+- Read custom emoji reactions from `message.associated_message_emoji` when the column is present, falling back to the summary text only when it is missing or empty (#392, thanks @tahodev and @privatenumber).
+
+- Report AppleScript send error numbers with an ASCII minus, so delivery results no longer carry U+2212 under locales such as sv_SE (thanks @niXta1).
+
+- Report pre-dispatch rich-link refusals as retry-safe `not_started` failures (#387, thanks @SebTardif).
+
+- Update PhoneNumberKit to 5.0.14 with phone-number metadata 9.0.43, and refresh the pinned CodeQL action.
+
+## 0.21.0 - 2026-11-05
+
+**Highlights:** Mention people in rich messages, position stickers on message bubbles, and explicitly set your Messages Name & Photo, with fixes for typing events, subjects, delivery verification, and recoverable deletion.
+
+Mentions (#365), sticker placement (#366), and Name & Photo setters (#377) are fixture-tested; no live sends or account identity changes were performed to verify these features.
+
+- Explicitly replace the account-wide Messages Name & Photo with `name-photo set` or `contacts.setNamePhoto`, with capability checks and no automatic identity changes (#377, thanks @kilianc).
+
+- Place attached stickers on message bubbles with bounded position, scale, and rotation controls in the CLI and RPC (#366, thanks @kilianc).
+
+- Mention people in RPC `send.rich` and `send.multipart` text with validated UTF-16 ranges and explicit bridge capability checks (#365, thanks @kilianc).
+
+- Update PhoneNumberKit to 5.0.13.
+
+- Prefer recoverable chat deletion through Messages’ Recently Deleted operation, without falling back to permanent removal after a failed recoverable deletion (#381, thanks @thurstonsand).
+
+- Load older messages into the transcript before deleting every part, and refuse unsupported reactions and unsent placeholders before dispatch (#379, thanks @logananderson).
+
+- Emit incoming typing events when the chat transcript's typing indicator appears or disappears (#378, thanks @logananderson).
+
+- Preserve subjects on standalone messages and threaded replies with the current IMCore item setter (#376, thanks @webmasu).
+
+- Allow rich links in unified chats with stale service labels while retaining the helper's live iMessage service check (#375, thanks @webmasu).
+
+- Preserve the configured bridge readiness timeout when installing or replacing the login agent (#374, thanks @webmasu).
+
+- Pin Swift CodeQL tracing to macOS 26 while retaining Xcode 27 for normal build and test jobs.
+
+- Verify sent messages in unified chats with stale service labels while requiring receipts from the effective iMessage or SMS/RCS service (#373, thanks @webmasu).
+
+- Detect complete unsends stored as retracted message parts, keeping watch, history, and RPC content suppression consistent (#371, fixes #370, thanks @logananderson).
+
+- Schedule weekly CodeQL main scans while retaining PR and manual analysis.
+
+## 0.20.0 - 2026-10-26
+
+**Highlights:** Send Shooting Star and the corrected Balloons, Love, and Celebration screen effects, and safely retry attachment or sticker sends refused before dispatch.
+
+- Send Apple's identifiers for the `balloons`, `love`, and `celebration` screen effects, which previously sent identifiers Messages does not recognize and played nothing, and add `shootingstar` for Shooting Star (#368, thanks @kilianc).
+- Report `send.sticker` and `send.attachment` refusals before dispatch as retry-safe `not_started` failures instead of unknown delivery outcomes (#367, thanks @kilianc).
+
+## 0.19.1 - 2026-10-22
+
+**Highlights:** Keep the IMCore bridge injected across reboots with an opt-in login agent, report your own account as the sender of outgoing 1:1 messages, and stop the bridge debug log from growing without bound.
+
+- Rotate the injected helper's `.imsg-bridge.log` at 8 MiB to `.imsg-bridge.log.1`, matching the event log, so long-running Messages hosts no longer accumulate gigabytes of handler tracing (#362).
+- Report your own account instead of the recipient as `sender` on outgoing 1:1 messages, reactions, and reaction events, and match `--participants` against that same sender (#358, thanks @regaw-leinad).
+- Add an opt-in bridge login agent with `imsg launch --install-agent` to restore injection after reboots and periodically repair missing or stale helpers, with configurable intervals and bounded logs (#363).
+
 ## 0.19.0 - 2026-10-21
 
 **Highlights:** Send custom emoji tapbacks through capable bridge helpers, and observe edited and unsent messages through the read-only database interface.

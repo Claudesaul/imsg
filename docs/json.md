@@ -53,7 +53,7 @@ Returned by `imsg history`, `imsg search`, `imsg watch`, and the JSON-RPC
 | `destination_caller_id` | string | Outgoing only — which of your numbers Messages routed through. |
 | `balloon_bundle_id` | string | Raw Messages `message.balloon_bundle_id`, when present. URL preview rows use `com.apple.messages.URLBalloonProvider`, which lets consumers recognize link-preview payload rows without inferring from message text. |
 | `url_preview` | object | Present when imsg folds an Apple URL-preview balloon row into its originating text row. The outer message keeps the text row's `id`, `guid`, `text`, and `created_at`. |
-| `sender` | string | Raw handle. Empty for some self-sent messages. |
+| `sender` | string | Raw handle of the author. Outgoing messages use your account from `destination_caller_id`, not the recipient; empty for some older self-sent messages. |
 | `sender_name` | string | Resolved Contacts name when permission granted. |
 | `is_from_me` | bool | True for outbound. |
 | `text` | string | Plain text. Recovered from `attributedBody` when `text` column is empty. |
@@ -127,6 +127,9 @@ Live watch calls do not delay the text message waiting for a preview. If the pre
 
 Messages add optional `edited_at` and `unsent_at` ISO8601 timestamps when the
 source database contains positive `date_edited` and `date_retracted` values.
+Messages usually leaves `date_retracted` at 0 and records an unsend as retracted
+parts in `message_summary_info`; when every part is retracted, `unsent_at` is the
+`date_edited` time. Unsending only some parts of a message is reported as an edit.
 These fields are omitted on unchanged messages and on older database schemas.
 `text` contains the current attributed body after an edit. If a present edited
 body is empty or undecodable, `text` is empty rather than the stale original text. An unsent message
@@ -162,6 +165,8 @@ Present on standalone reaction rows emitted by `imsg watch --reactions`,
 | `reaction_emoji` | string | Custom emoji, when present. |
 | `is_reaction_add` | bool | `true` for add, `false` for remove. |
 | `reacted_to_guid` | string | The message guid this tapback targets. |
+
+Custom emoji are read from `message.associated_message_emoji` when available, so localized or missing summary text does not hide the reaction. Older databases and empty emoji fields retain the summary-text fallback.
 
 `history` deliberately hides standalone reaction rows so they don't duplicate
 the reacted message. Live watch surfaces emit them only when reactions are

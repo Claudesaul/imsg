@@ -20,6 +20,22 @@ extension MessageStore {
     return columns
   }
 
+  // Outgoing rows join the recipient's handle, so the local account in
+  // destination_caller_id is the real sender. Keep in sync with senderSQL.
+  static func resolvedSender(handle: String, destinationCallerID: String, isFromMe: Bool) -> String
+  {
+    guard !destinationCallerID.isEmpty, isFromMe || handle.isEmpty else { return handle }
+    return destinationCallerID
+  }
+
+  static func senderSQL(destinationCallerColumn: String) -> String {
+    """
+    CASE WHEN m.is_from_me = 1 AND IFNULL(\(destinationCallerColumn), '') != ''
+      THEN \(destinationCallerColumn)
+      ELSE COALESCE(NULLIF(h.id, ''), \(destinationCallerColumn)) END
+    """
+  }
+
   static func reactionColumnsPresent(in columns: Set<String>) -> Bool {
     return columns.contains("guid")
       && columns.contains("associated_message_guid")
@@ -74,7 +90,8 @@ extension MessageStore {
   func decodeReaction(
     associatedType: Int?,
     associatedGUID: String,
-    text: String
+    text: String,
+    associatedEmoji: String = ""
   ) -> DecodedReaction {
     guard let typeValue = associatedType, ReactionType.isReaction(typeValue) else {
       return DecodedReaction(
@@ -87,7 +104,9 @@ extension MessageStore {
 
     let isAdd = ReactionType.isReactionAdd(typeValue)
     let rawType = isAdd ? typeValue : typeValue - 1000
-    let customEmoji = (rawType == 2006) ? extractCustomEmoji(from: text) : nil
+    let customEmoji =
+      (rawType == 2006)
+      ? (associatedEmoji.isEmpty ? extractCustomEmoji(from: text) : associatedEmoji) : nil
     guard let reactionType = ReactionType(rawValue: rawType, customEmoji: customEmoji) else {
       return DecodedReaction(
         isReaction: true,

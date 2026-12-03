@@ -30,3 +30,13 @@
 ## Security & macOS Permissions
 - The tool needs read-only access to `~/Library/Messages/chat.db`; ensure the terminal has Full Disk Access before running tests that touch the DB.
 - Sending requires Automation permission for Messages.app and SMS relay configured in macOS/iOS; document any manual steps needed for reviewers.
+
+## Shared Maintainer Skills
+
+Before Crabbox work, read [shared skill installation](.agents/skills/AGENTS.md).
+
+## This fork (Claudesaul/imsg)
+- `main` is upstream (`origin` = openclaw/imsg) plus our own features: multipart file parts and `send-rich --at` (Send Later). Tal on the mini runs it.
+- Pull upstream in with a merge, never a rebase, so `main` is never force-pushed: `git fetch origin && git switch -c sync/upstream-<date> fork/main && git merge origin/main`, fix conflicts, `make test`, then a PR into `fork/main` merged with a merge commit (not squash).
+- Features go on a branch and a PR into `fork/main`; we don't open PRs on openclaw/imsg.
+- Install on the mini with `scripts/install-local.sh` from a checkout of `fork/main`. It relaunches Messages.

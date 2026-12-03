@@ -33,11 +33,17 @@ imsg send-rich --chat 'iMessage;-;+15551234567' --text 'hello world' \
   --format '[{"start":0,"length":5,"styles":["bold"]}]'
 ```
 
+`--effect` also takes a short name. The bubble effects are `impact` (Slam), `loud`, `gentle`, and `invisibleink`. The screen effects are `echo`, `spotlight`, `balloons`, `confetti`, `love`, `lasers`, `fireworks`, `shootingstar`, and `celebration` or `sparkles` (Celebration). A value that starts with `com.apple.` is sent unchanged.
+
 Formatting requires macOS 15 or newer. Multipart messages accept a JSON array of text parts:
 
 ```bash
 imsg send-multipart --chat 'iMessage;+;chat0000' \
   --parts '[{"text":"hi"},{"text":"there"}]'
+
+# Several photos in one message (a grouped collection on iPhone)
+imsg send-multipart --chat 'iMessage;-;+15551234567' \
+  --parts '[{"file":"/absolute/one.jpg"},{"file":"/absolute/two.jpg"}]'
 ```
 
 Send regular or audio attachments:
@@ -57,16 +63,21 @@ falls back after publication has an uncertain outcome, including timeout,
 cancellation, a vanished or claimed request, or a malformed response.
 `--audio` and `--reply-to` remain bridge-only.
 
-Send a validated sticker on its own or attach it to an existing bubble part:
+Send a validated sticker on its own, attach it to an existing bubble part, or place it on that bubble:
 
 ```bash
 imsg send-sticker --chat 'iMessage;-;+15551234567' \
   --file ~/Pictures/sticker.png
 imsg send-sticker --chat 'iMessage;-;+15551234567' \
   --file ~/Pictures/sticker.png --attach-to <message-guid> --target-part 0
+imsg send-sticker --chat 'iMessage;-;+15551234567' \
+  --file ~/Pictures/sticker.png --attach-to <message-guid> \
+  --x 0.9 --y 0.1 --scale 0.5 --rotation 15
 ```
 
 Stickers are iMessage-only. They accept PNG/APNG, GIF, or JPEG images up to 500 KiB, 618×618 pixels, 100 frames, and 25 million decoded pixels. Standalone sends require `selectors.stickerSend`; attached stickers also require `selectors.stickerAttach`.
+
+`--x` and `--y` place an attached sticker's center as a fraction of the bubble's width and height from its top-left corner, so `0 0` is the top-left corner and `1 1` the bottom-right; values from `-3` to `3` let it hang past the edge. `--scale` multiplies its size from `0.1` to `4`, and `--rotation` turns it clockwise from `-180` to `180` degrees. Each defaults to a centered sticker at its natural size with no rotation. Placement requires `selectors.stickerPlacement`; imsg refuses it against an older helper, which would center the sticker.
 
 For stickers and rich-link images, the bridge rejects pipes, symlinks, and files with extra hard links before reading them. If an image changes during the read, the command reports an error; finish writing the image before retrying.
 
@@ -149,6 +160,11 @@ imsg delete-message --chat 'iMessage;-;+15551234567' --message <message-guid>
 imsg notify-anyways --chat 'iMessage;-;+15551234567' --message <message-guid>
 ```
 
+`delete-message` moves the message to Recently Deleted, including messages older than the loaded
+transcript. Tapbacks and unsent messages can't be deleted and return an error. If the
+requested message has no transcript entry of its own, deletion is refused; a containing
+thread or parent message is never used as its replacement.
+
 Manage chats and participants:
 
 ```bash
@@ -169,6 +185,11 @@ Group-photo files use the same secure staging as other attachments. The source m
 `chat-create` can create handles for previously uncontacted phone numbers and email addresses through the active iMessage account. Every recipient is IDS-checked before creating the chat; an unreachable or unresolved address fails the whole request instead of silently creating a smaller group. No Messages.app recipient-field warm-up is needed. See [chat creation](chats.md#create-an-imessage-chat) for errors and optional name/message behavior.
 
 `chat-add-member` uses the same handle creation and IDS check. An unreachable or unresolved recipient is rejected before Messages sends a group invitation.
+
+`chat-delete` prefers Messages' Recently Deleted operation when available. Older
+systems retain the legacy deletion paths, which may remove the chat permanently.
+The response's `method` identifies the selector used; a failed Recently Deleted
+operation is reported without retrying through a permanent-removal path.
 
 ## Account and identity
 
@@ -196,9 +217,10 @@ Inspect or explicitly share the local Messages Name & Photo:
 ```bash
 imsg name-photo status --chat 'iMessage;-;+15551234567'
 imsg name-photo share --chat 'iMessage;-;+15551234567'
+imsg name-photo set --first-name Ada --photo ~/Pictures/ada.jpg --sharing on
 ```
 
-`status` reports whether Messages would offer its native sharing action; it is not a durable record of prior sharing. `share` discloses the local profile to every chat participant and reports a request, not a delivery receipt. Call it only after explicit user confirmation of the destination.
+`status` reports whether Messages would offer its native sharing action; it is not a durable record of prior sharing. `share` discloses the local profile to every chat participant and reports a request, not a delivery receipt. Call it only after explicit user confirmation of the destination. `set` replaces that local profile and reports `stored: true` once Messages holds the new record; use `share` to push it into a chat.
 
 ## Live bridge events
 
@@ -213,6 +235,10 @@ stdout. Bridge events begin at the current event-log EOF and are non-resumable;
 there is no ordering guarantee relative to database messages. RPC clients can
 subscribe separately with `bridge.events.subscribe` and cancel its shared
 subscription ID with `watch.unsubscribe`.
+
+`started-typing` and `stopped-typing` follow the typing indicator in a chat's
+Messages transcript: they report other participants, not the local account,
+and carry only `data.chatGuid`.
 
 ## IPC layout
 
