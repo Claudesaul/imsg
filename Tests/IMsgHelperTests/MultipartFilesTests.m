@@ -18,6 +18,12 @@ static NSAttributedString *sentBody;
 static NSArray *sentGuids;
 static NSDictionary *errorResponse(NSInteger rid, NSString *error) { return @{@"error": error}; }
 static NSDictionary *successResponse(NSInteger rid, NSDictionary *data) { return @{@"data": data}; }
+static NSDictionary *errorResponseWithDisposition(NSInteger rid, NSString *error, NSString *disposition) {
+    return @{@"error": error ?: @"", @"disposition": disposition};
+}
+static NSAttributedString *mentionedAttributed(NSAttributedString *body, id mentions, NSString **error) {
+    return body;
+}
 static IMChat *resolveChatByGuid(NSString *guid) { return [IMChat new]; }
 static BOOL pathHasSymlinkComponent(NSString *path) { return NO; }
 static void debugLog(NSString *format, ...) {}

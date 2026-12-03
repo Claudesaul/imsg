@@ -11,6 +11,8 @@ func multipartValidatesAllPartsBeforeStaging() throws {
     [], [["file": ""]], [["file": 1]], [["file": NSNull()]],
     [["text": "caption", "file": "/one.jpg"]],
     [["file": "/one.jpg", "textFormatting": []]],
+    [["file": "/one.jpg", "mentions": [["start": 0, "length": 1, "handle": "+1"]]]],
+    [["text": "hi", "mentions": [["start": 1, "length": 5, "handle": "+1"]]]],
     [["text": "ok"], ["mention": "+123"]],
     Array(repeating: ["text": "x"], count: 21),
   ]
@@ -20,8 +22,12 @@ func multipartValidatesAllPartsBeforeStaging() throws {
   let normalized = try MultipartParts.validate([
     ["text": "caption", "text_formatting": [["start": 0, "length": 1, "styles": ["bold"]]]],
     ["file": "~/one.jpg"],
+    ["text": "hi Ann", "mentions": [["start": 3, "length": 3, "handle": "+15551234567"]]],
   ])
   #expect(normalized[0]["textFormatting"] != nil)
+  #expect(MultipartParts.hasMentions(normalized))
+  #expect(
+    (normalized[2]["mentions"] as? [[String: Any]])?.first?["handle"] as? String == "+15551234567")
   #expect(normalized[1]["file"] as? String == NSHomeDirectory() + "/one.jpg")
 }
 
