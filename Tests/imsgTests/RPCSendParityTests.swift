@@ -425,7 +425,8 @@ func rpcMultipartStagesMixedFilesAndPublishesOneMessage() async throws {
     }
   )
   await server.handleLineForTesting(
-    #"{"jsonrpc":"2.0","id":"files","method":"send.multipart","params":{"chat_id":1,"parts":[{"file":"/one.jpg"},{"text":"caption","text_formatting":[]},{"file":"/two.jpg"}]}}"#
+    #"{"jsonrpc":"2.0","id":"files","method":"send.multipart","params":{"chat_id":1,"parts":"#
+      + #"[{"file":"/one.jpg"},{"text":"caption","text_formatting":[]},{"file":"/two.jpg"}]}}"#
   )
   #expect(actions == [.status, .sendMultipart])
   #expect(staged == ["/one.jpg", "/two.jpg"])
