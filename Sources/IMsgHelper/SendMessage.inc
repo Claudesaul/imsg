@@ -13,7 +13,7 @@ static NSDictionary *handleSendMessage(NSInteger requestId, NSDictionary *params
     id clientMessageGuidValue = params[@"clientMessageGuid"];
     id scheduledAtValue = params[@"scheduledAt"];
     if ((scheduledAtValue && ![scheduledAtValue isKindOfClass:[NSNumber class]]) ||
-![chatGuidValue isKindOfClass:[NSString class]] ||
+        ![chatGuidValue isKindOfClass:[NSString class]] ||
         (messageValue && ![messageValue isKindOfClass:[NSString class]]) ||
         (effectIdValue && ![effectIdValue isKindOfClass:[NSString class]]) ||
         (subjectValue && ![subjectValue isKindOfClass:[NSString class]]) ||
