@@ -34,3 +34,9 @@
 ## Shared Maintainer Skills
 
 Before Crabbox work, read [shared skill installation](.agents/skills/AGENTS.md).
+
+## This fork (Claudesaul/imsg)
+- `main` is upstream (`origin` = openclaw/imsg) plus our own features: multipart file parts and `send-rich --at` (Send Later). Tal on the mini runs it.
+- Pull upstream in with a merge, never a rebase, so `main` is never force-pushed: `git fetch origin && git switch -c sync/upstream-<date> fork/main && git merge origin/main`, fix conflicts, `make test`, then a PR into `fork/main` merged with a merge commit (not squash).
+- Features go on a branch and a PR into `fork/main`; we don't open PRs on openclaw/imsg.
+- Install on the mini with `scripts/install-local.sh` from a checkout of `fork/main`. It relaunches Messages.
